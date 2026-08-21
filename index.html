@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="referrer" content="no-referrer" />
+  <title>直播</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xgplayer@latest/dist/index.min.css" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
+    #xgplayer { width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <div id="xgplayer"></div>
+
+  <script>
+    /* ===== 流地址配置 —— 替换成你自己的直播地址 ===== */
+    var STREAMS = {
+      flv: 'https://play.ynjtt.com/live/212345678asdwqd1qwq8qw7.flv',
+      hls: 'https://play.ynjtt.com/live/212345678asdwqd1qwq8qw7.m3u8'
+    };
+
+    /* ===== 环境检测 ===== */
+    var UA = navigator.userAgent.toLowerCase();
+    var isIOS = /iphone|ipad|ipod/.test(UA)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var isAndroid = /android/.test(UA);
+    var videoEl = document.createElement('video');
+    var nativeHlsSupported = videoEl.canPlayType('application/vnd.apple.mpegurl') !== '';
+    var mseSupported = !!(window.MediaSource || window.WebKitMediaSource);
+
+    /* ===== CDN 自动降级：jsDelivr → unpkg → 字节CDN ===== */
+    var CDN_BUILDERS = [
+      function(pkg, path) { return 'https://cdn.jsdelivr.net/npm/' + pkg + '@latest/' + path; },
+      function(pkg, path) { return 'https://unpkg.com/' + pkg + '@latest/' + path; },
+      function(pkg, path) { return 'https://unpkg.byted-static.com/' + pkg + '/@latest/' + path; }
+    ];
+
+    function loadScript(pkg, path, callback) {
+      var index = 0;
+      function tryNext() {
+        if (index >= CDN_BUILDERS.length) { callback(new Error('CDN 全部失败: ' + pkg)); return; }
+        var url = CDN_BUILDERS[index](pkg, path);
+        index++;
+        var s = document.createElement('script');
+        s.src = url;
+        s.onload = function() { console.log('[OK]', pkg, '←', url); callback(null); };
+        s.onerror = function() { console.warn('[FAIL]', pkg, '←', url); tryNext(); };
+        document.head.appendChild(s);
+      }
+      tryNext();
+    }
+
+    function loadAll(callback) {
+      loadScript('xgplayer', 'dist/index.min.js', function(err) {
+        if (err) { callback(err); return; }
+        loadScript('xgplayer-flv', 'dist/index.min.js', function() {
+          loadScript('xgplayer-hls', 'dist/index.min.js', function() { callback(null); });
+        });
+      });
+    }
+
+    /* ===== 协议决策 ===== */
+    function decideProtocol() {
+      if (isIOS) return 'hls';
+      if (isAndroid) return mseSupported ? 'flv' : 'hls';
+      return mseSupported ? 'flv' : 'hls';
+    }
+
+    /* ===== 初始化播放器 ===== */
+    var player = null;
+
+    function buildPlayer(protocol) {
+      var PlayerCtor = window.Player;
+      var FlvPlugin = window.FlvPlayer;
+      var HlsPlugin = window.HlsPlayer;
+      if (!PlayerCtor) { console.error('Player 未加载'); return; }
+
+      if (player) { try { player.destroy(); } catch (e) {} player = null; }
+
+      var url = STREAMS[protocol];
+      var config = {
+        id: 'xgplayer',
+        url: url,
+        isLive: true,
+        autoplay: false,
+        playsinline: true,
+        width: '100%',
+        height: '100%',
+        controls: true,
+        controlBar: { autoHide: true, autoHideTime: 3000 },
+        retryCount: 3,
+        retryDelay: 1000
+      };
+
+      if (protocol === 'flv') {
+        if (!mseSupported || !FlvPlugin) { return buildPlayer('hls'); }
+        config.plugins = [FlvPlugin];
+        config.flv = {
+          retryCount: 3, retryDelay: 1000, loadTimeout: 15000,
+          maxReaderInterval: 10000, targetLatency: 5, maxLatency: 10, bufferBehind: 10
+        };
+      } else {
+        if (!nativeHlsSupported && HlsPlugin) {
+          config.plugins = [HlsPlugin];
+          config.hls = { liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 10, lowLatencyMode: true };
+        }
+      }
+
+      try { player = new PlayerCtor(config); }
+      catch (e) { console.error('播放器创建失败:', e); }
+    }
+
+    /* ===== 启动 ===== */
+    loadAll(function(err) {
+      if (err) { console.error('脚本加载失败:', err); return; }
+      buildPlayer(decideProtocol());
+    });
+  </script>
+</body>
+</html>
